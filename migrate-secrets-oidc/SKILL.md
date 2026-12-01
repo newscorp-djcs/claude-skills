@@ -768,6 +768,16 @@ In the Terraform directory found in Step 1 (e.g. `stack/<project>/`, `factset/`,
      be written out by hand, copying the same steps `terraform()` already does internally for its own
      pulls.
    - **Scope is still `ro`** for a read-only pull like this, same judgment call as Pattern D.
+   - **If you're fixing this live against a real build error rather than as part of a planned
+     migration pass, don't push/open a PR until you've actually re-run the pipeline and confirmed
+     both halves (the OIDC auth fix *and* the image-qualification fix above) together — not just the
+     first one.** This happened in practice exactly the way it reads here: the OIDC fix was pushed
+     and its PR merged quickly (the user merged it before the image-qualification gap was found), so
+     the follow-up fix for the second failure couldn't just be a second commit on the same branch —
+     that branch's PR was already closed. It had to be cherry-picked onto a *fresh* branch off the
+     now-updated base branch and opened as a second, separate PR. Validating both fixes together
+     first — e.g. in a dry run, or at least by inspecting the full pull/login/qualify sequence before
+     handing off — avoids needing a second PR for what's really one fix landed in two pieces.
 
 7. **Check `installer_config.installer.version` is pinned to the current major-version wildcard for
    whichever installer this project actually uses, not a stale one.** There are two unrelated
