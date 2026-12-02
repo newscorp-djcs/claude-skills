@@ -8,9 +8,13 @@ script needs a small addition that writes an `.npmrc` from the OIDC token.
 Worked example: `ibd-cms-wordpress` `ci-cd/Jenkinsfile` + `ci-cd/jenkins_build.sh`. Background and other
 tool recipes (pip, Maven, docker, twine, NuGet): the Jenkins Artifactory OIDC guide's "Tool Recipes".
 
-**Status of this recipe:** verified on a real build up to a clean `npm config list` and the global
-`npm install -g yarn`. The project-level `npm install` / `yarn install` with `_auth` had not yet run when
-this was written. If yarn 1 rejects `_auth`, write `//host/path/:_authToken=$ARTIFACTORY_PSW` instead.
+**Status of this recipe:** verified on `ibd-cms-wordpress` (build 956 on `release/26.50`, `SUCCESS`): clean
+`npm config list` (only the `~/.npmrc` block), global `npm install -g yarn`, then the build scripts (run
+under `set -e`) through `yarn build:production`, then the publish stage's `scope: 'rw'` upload, with no
+401/403. The pasted log did not include yarn's own install lines, so if a yarn install ever returns 401,
+check that yarn is really resolving through the Artifactory registry (`registry.yarnpkg.com` URLs in
+`yarn.lock` are rewritten to the configured registry by yarn 1) and try `_authToken=$ARTIFACTORY_PSW`
+in place of `_auth`.
 
 ## When it applies
 
