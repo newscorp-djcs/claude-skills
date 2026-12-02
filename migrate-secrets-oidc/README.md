@@ -75,6 +75,9 @@ and not `develop`, credentials may be consumed inside sourced scripts, publish s
 and the Jenkins node's OIDC registration for that scope should be verified (a `ro`-only node role fails
 `rw` uploads at runtime). Jenkinsfiles with no `@Library('dj-shared')` belong to
 `migrate-free-form-jenkins-to-oidc` instead. See "Code repositories" in `SKILL.md`.
+Builds that run `npm`/`yarn` against Artifactory need extra steps (an `.npmrc` from the OIDC token, and
+scrubbing agent-injected `NPM_CONFIG_*` env vars); those are in
+[`npm-yarn-builds.md`](npm-yarn-builds.md).
 
 ### EC2 vs ECS/build-only
 
