@@ -345,32 +345,47 @@ git show <ref>:<module-path>/templates/linux_user_data.sh   | grep -n "accessKey
 git show <ref>:<module-path>/variables.tf                   | grep -n -A4 'variable "installer_config"'
 ```
 
-**For `dj-terracycle` specifically: the fix is already released, and the version to target is
-`v0.21.6`.** The `accessKey` removal landed in `v0.21.0`: its `ec2_instance`/`ec2_stack` modules
-dropped the mandatory `installer_config.artifactory.accessKey` validation and do the OIDC token
-exchange directly in both bootstrap templates from that tag forward (verified: `v0.20.0` through
-`v0.20.3` all still require `accessKey`; `v0.21.0` does not). `v0.21.6` is the current recommended
-minimum because it carries two follow-up bug fixes on top of that: `v0.21.5` fixed the
-LinuxCommonInstaller version, and `v0.21.6` (module PR #240) fixed `user-data` randomly failing to
-install the AWS CLI package (it adds a retry, and waits for the AWS CLI before the Artifactory token
-exchange). Per the module's maintainers; each tag's own release notes are the authority on the exact
-fix. Still no `accessKey` requirement, verified on the `v0.21.6` tag. The PR that did the original change (#234) was closed without
-merging — don't link to it or treat "merged"/"open" PR state as the signal; **check the actual tag
-content**, not PR history:
+For `dj-terracycle` at `v0.21.6` or later, the `ec2_instance`/`ec2_stack` templates live in the
+shared top-level `templates/` directory (`git show <ref>:templates/linux_user_data.sh`), not
+`<module-path>/templates/`. The module's `locals.tf` shows the path it renders
+(`${path.module}/../templates/...`).
+
+**For `dj-terracycle` specifically, the minimum version is `v0.21.6`.** Use the release marked
+**Latest** if it's newer.
+
+- `v0.21.0` is the first tag where the `ec2_instance`/`ec2_stack` modules drop the mandatory
+  `installer_config.artifactory.accessKey` validation and do the OIDC token exchange directly in both
+  bootstrap templates (verified: `v0.20.0` through `v0.20.3` all still require `accessKey`). The PR
+  that did this (#234) was closed without merging. Don't link to it or treat "merged"/"open" PR state
+  as the signal; **check the actual tag content**, not PR history.
+- `v0.21.1` to `v0.21.6` fix bugs in that same OIDC bootstrap path, so `v0.21.0` alone isn't
+  enough:
+  - `v0.21.1` fixes `installer_config` variable alignment.
+  - `v0.21.5` sorts `LinuxCommonInstaller` wildcard versions numerically (`3.1.*` used to pick
+    `3.1.9` over `3.1.10`).
+  - `v0.21.6` waits for and retries the AWS CLI install (up to 30 attempts) before the Artifactory
+    token exchange. Before this, a single failed CLI download randomly broke the
+    `sts get-web-identity-token` step at boot. This is the step this migration depends on.
 
 ```bash
-gh api repos/newscorp-ghfb/dj-terracycle/contents/ec2_stack/variables.tf?ref=v0.21.6 \
+gh release list -R newscorp-ghfb/dj-terracycle --limit 10   # use the one marked Latest, >= v0.21.6
+gh api "repos/newscorp-ghfb/dj-terracycle/contents/ec2_stack/variables.tf?ref=v0.21.6" \
   --jq '.content' | base64 -d | grep -n -A4 'variable "installer_config"'   # should show no validation block
 ```
 
 If the deploy project is pinned below `v0.21.6`, **bump the `ref=` on every `dj-terracycle` module
-call in the deploy repo's Terraform to `v0.21.6` or a later tag** (not a branch — this fix is tagged
-and released, so there's no reason to pin a branch for it) as part of Step 4, before removing
-`accessKey`. This includes a project already on `v0.21.0`-`v0.21.5`: it no longer requires
-`accessKey` but still lacks the LinuxCommonInstaller fix (`v0.21.0`-`v0.21.4`) and/or the `user-data`
-AWS CLI install retry (`v0.21.0`-`v0.21.5`). Confirm with the user only if bumping the
-version could plausibly affect other behavior they care about (check the tag's other changes between
-the pinned version and `v0.21.6`); otherwise this is a mechanical prerequisite, not a judgment call.
+call in the deploy repo's Terraform to the latest tag (`v0.21.6` or later)** as part of Step 4, before
+removing `accessKey`. Use a tag, not a branch: these fixes are tagged and released, so there's no
+reason to pin a branch. This includes `constants` and every other terracycle module, so the repo
+stays on one version.
+
+Before you bump, diff the module code between the pinned tag and the new one
+(`git diff --stat <old> <new> -- <modules used> templates`, including nested modules such as
+`ec2_cluster` under `ec2_stack`). Check for new required inputs and removed variables. Also check new
+defaults against the old hardcoded values: for example, `v0.21.3` added `tg_port`/`tg_protocol`,
+which default to `443`/`HTTPS`, the same as the old hardcoded values. Expect a launch template update
+from the user-data change. Confirm with the user only if the bump could plausibly affect other
+behavior they care about. Otherwise this is a mechanical prerequisite, not a judgment call.
 
 For any *other* shared module (not `dj-terracycle`, or a future `dj-terracycle` regression before a
 fix is tagged) where the template still depends on `accessKey`, **before asking the user how to
@@ -387,8 +402,9 @@ it's merged just because it exists; check its state and whether it's actually be
 
 | Finding | Action |
 |---|---|
-| `dj-terracycle`, pinned below `v0.21.6` (including `v0.21.0`-`v0.21.5`) | Bump `ref=` to `v0.21.6` or later (a tagged release, not a branch) as part of Step 4 — this is the released fix, mechanical unless the version jump has other side effects worth flagging (see above). |
-| `dj-terracycle`, already pinned at `v0.21.6` or later | Already fixed — safe to proceed, remove `accessKey` from the deploy repo in Step 4 as normal. |
+| `dj-terracycle`, pinned below `v0.21.0` | Bump `ref=` to the latest tag (`v0.21.6` or later, a tagged release, not a branch) as part of Step 4. This is the released fix. It's mechanical unless the version jump has other side effects worth flagging (see above). |
+| `dj-terracycle`, pinned at `v0.21.0` to `v0.21.5` | `accessKey` is no longer required, but the OIDC bootstrap still has the AWS CLI install race fixed in `v0.21.6`. Bump `ref=` to the latest tag (`v0.21.6` or later) as part of Step 4, then remove `accessKey` as normal. |
+| `dj-terracycle`, already pinned at `v0.21.6` or later | Already fixed. Safe to proceed: remove `accessKey` from the deploy repo in Step 4 as normal. |
 | Any other shared module: template builds its own header from `.artifactory.accessKey`, and/or `variables.tf` has a validation requiring it non-blank, **and no existing fix PR was found** | **Do not remove `accessKey` from the deploy repo yet.** The shared module needs to be migrated to OIDC first (same pattern as CommonInstaller itself — inline `aws sts get-web-identity-token` + JFrog token exchange in both templates, then drop the `variables.tf` validation). Flag this to the user as a separate, higher-blast-radius change (the module likely has many consumers) and ask how they want to proceed — fixing the module and bumping this project's `ref=` to the fixed version, or leaving `accessKey` in place here as an interim shim until the module is fixed. Don't silently pick one. |
 | Same, but **an existing fix PR/branch was found upstream** | Tell the user about it (number, URL, merged/open/unreleased state) and offer it as a third option alongside "fix it yourself" / "interim shim" — e.g. bump this project's `ref=` to that branch/tag once it's available, or point `installer_branch`-style overrides at it for early testing if it's still unmerged. Still don't pick for them. Don't assume a closed/unmerged PR means no fix shipped — check whether a later tag absorbed the same change under a different PR, the way `dj-terracycle` v0.21.0 did after PR #234 was closed. |
 | Template already does the OIDC exchange itself (no `accessKey` reference) | Safe to proceed — remove `accessKey` from the deploy repo in Step 4 as normal. |
@@ -589,9 +605,11 @@ In the Terraform directory found in Step 1 (e.g. `stack/<project>/`, `factset/`,
    Pattern D candidate's `withCredentials` wiring in place and flag it the same way, rather than
    applying Pattern D below.
 
-   Once confirmed OIDC-aware for the pattern(s) present, up to four independent patterns may be
+   Once confirmed OIDC-aware for the pattern(s) present, up to five independent patterns may be
    present — remove whichever apply (a single Jenkinsfile can have more than one, unlike the
-   deploy/IAM-repo migration where the old patterns are mutually exclusive):
+   deploy/IAM-repo migration where the old patterns are mutually exclusive). The fifth, Pattern E
+   below, is default-out-of-scope (leave it alone unless it's actually broken or the user asks) —
+   Patterns A-D are not:
 
    **Pattern A — `backendConfig.username`/`password`** (e.g. `Dylan2011.WebHost.Deploy/stack/Jenkinsfile`,
    `mktdata-iam/Jenkinsfile`):
@@ -681,8 +699,10 @@ In the Terraform directory found in Step 1 (e.g. `stack/<project>/`, `factset/`,
    ```
    Don't confuse this with an unrelated `docker.withRegistry(...)`/`docker.image(...).inside(...)` call
    elsewhere in the same Jenkinsfile that pulls an *application* image (not the Terraform image) using
-   a Jenkins credential — that's a separate, legitimate use of Docker Pipeline's own registry auth and
-   is out of scope for this migration.
+   a Jenkins credential — that's a different mechanism (Docker Pipeline's own registry auth, not
+   `dj-shared`'s `terraform()` step), so nothing in Patterns A-D touches it. It is *not* permanently
+   out of scope, though, despite what earlier guidance here said — see Pattern E below, which is
+   exactly this call and can independently break the same way Patterns A-D do.
 
    **Pattern D — an Artifactory credential bound via `withCredentials` for something other than
    `dj-shared`'s `terraform()` step** (e.g. a plain `sh` step doing `curl`, `docker login`, `npm`
@@ -786,6 +806,121 @@ In the Terraform directory found in Step 1 (e.g. `stack/<project>/`, `factset/`,
      action path hand-rolls `terraform init`, another path calls `terraform(...)` normally) — migrate
      each independently: the hand-rolled path needs the Pattern D wrapper above, the `terraform(...)`
      path just needs Pattern A's `username`/`password` keys deleted, no wrapper.
+
+   **Pattern E — `docker.withRegistry(...)`/`docker.image(...).inside(...)` pulling an *application*
+   image via a static Jenkins credential** (not the Terraform image from Pattern C — e.g. seen in
+   `MarketDataSDL.Deploy/stack/Jenkinsfile`'s `getDotNetGraphQLSchemaFromContainer`, which pulls the
+   just-built app image to extract its GraphQL schema). **Default-out-of-scope — leave it alone unless
+   it's actually broken or the user asks.** Earlier guidance in this skill called it permanently out
+   of scope, on the theory that it's a separate, legitimate use of Docker Pipeline's own registry auth
+   — but in practice the underlying static credential (e.g. `artifactory_djsp_ro`, backed by a
+   Jenkins-stored username like `djsp-jenkins-ro`) can be revoked at the network level independently
+   of anything else in this skill, producing a build failure like:
+   ```
+   + docker pull artifactory.dowjones.io:5001/djsp/marketdata/marketdatasdl-webhost:develop-v1.0.1257
+   Error response from daemon: unknown: Forbidden: credential 'djsp-jenkins-ro' may not be used from
+   this network (netblock w1-prod-block). Use OIDC instead.
+   ```
+   So: if this call is already working, leave it — but if you hit this exact Forbidden/"Use OIDC
+   instead" error, or the user asks you to preempt it, migrate it. Unlike Patterns A-D, there is no
+   one-line fix: `docker.withRegistry(registry, credential, next)` is a raw Docker Pipeline plugin
+   call, not a `dj-shared` step, so it has no built-in OIDC mode to fall back to, and
+   `withArtifactoryOidcCredentials` only mints a username/password pair — it doesn't know how to log
+   a registry in. Mirror the docker-login pattern `dj-shared`'s own `terraform()` step uses internally
+   for *its* image pulls (read `vars/terraform.groovy` in `Infrastructure/jenkins-pipeline-shared` at
+   the pinned ref to confirm the current implementation, rather than trusting this copy if it looks
+   stale): mint a `scope: 'ro'` OIDC token, write it into a per-workspace `DOCKER_CONFIG` (not
+   `~/.docker`, which is shared across every build on the agent) as the registry's `auths` entry, run
+   the existing pull/`inside()` call with that `DOCKER_CONFIG` env var set, then `docker logout` and
+   `rm -rf` the directory in a `finally` so the token isn't left on disk:
+   ```groovy
+   // before
+   def registry = "https://artifactory.dowjones.io:5001"
+   def credential = "artifactory_djsp_ro"
+   ...
+   dockerRun = wrap(dockerRun) { next ->
+       docker.image(artifactoryPath).inside(insideArgs, next)
+   }
+   if (registry || credential) {
+       dockerRun = wrap(dockerRun) { next ->
+           docker.withRegistry(registry, credential, next)
+       }
+   }
+   ```
+   ```groovy
+   // after
+   import net.dowjones.Utilities
+   ...
+   @Field Utilities util = new Utilities()
+   ...
+   def registry = "https://artifactory.dowjones.io:5001"
+   def registryHost = registry.replaceAll("^[a-zA-Z]+://", "")
+   ...
+   // docker.withRegistry(...) used to prepend the registry host onto the pull implicitly - with it
+   // gone, the image reference must be fully qualified by hand, or docker.image(...) resolves the
+   // bare name against Docker Hub instead of Artifactory ("pull access denied ... repository does
+   // not exist" - this bit a real migration the first time, as a separate follow-up fix, because it
+   // only shows up once the OIDC/DOCKER_CONFIG fix below is in place and the *next* build runs).
+   def qualifiedArtifactoryPath = "${registryHost}/${artifactoryPath}"
+   dockerRun = wrap(dockerRun) { next ->
+       docker.image(qualifiedArtifactoryPath).inside(insideArgs, next)
+   }
+   dockerRun = wrap(dockerRun) { next ->
+       withArtifactoryOidcCredentials(scope: 'ro') {
+           withEnv(["DOCKER_CONFIG=${env.WORKSPACE}@tmp/docker-oidc"]) {
+               sh """\
+                   |set +x
+                   |umask 077
+                   |mkdir -p "\$DOCKER_CONFIG"
+                   |auth=\$(printf '%s:%s' "\$ARTIFACTORY_USR" "\$ARTIFACTORY_PSW" | base64 | tr -d '\\n')
+                   |printf '{"auths":{"%s":{"auth":"%s"}}}\\n' ${util.bashEscape(registryHost)} "\$auth" >"\$DOCKER_CONFIG/config.json"
+                   """.stripMargin()
+               try {
+                   next()
+               } finally {
+                   sh(script: """\
+                       |docker logout ${util.bashEscape(registryHost)} || true
+                       |rm -rf "\$DOCKER_CONFIG"
+                       """.stripMargin(), returnStatus: true)
+               }
+           }
+       }
+   }
+   ```
+   Key points:
+   - **Fully qualify the image name yourself — don't rely on `docker.withRegistry`'s implicit
+     prefixing, because it's gone.** `docker.withRegistry(url, credentialsId) { docker.image(name)... }`
+     silently prepends the registry host onto `name` for you; a plain `docker.image(name)` does not.
+     If the existing code passes an unqualified image reference (no registry host in it, as in the
+     example above), prepend `registryHost` before the pull, exactly like `dj-shared`'s own
+     `terraform()` step does when it builds its own OIDC-authenticated image references. Skipping
+     this step produces a *second*, different-looking failure after the OIDC fix lands (`pull access
+     denied ... repository does not exist` against Docker Hub) — don't mistake it for the OIDC fix
+     having failed; it means the image-qualification half was missed.
+   - **Needs `import net.dowjones.Utilities` and a `util = new Utilities()` field** (same class
+     `terraform.groovy` itself uses) to get `bashEscape` for the registry host — there is no `vars/`
+     global step exposing it directly.
+   - **Don't gate this on the Pattern D check alone** — confirm `withArtifactoryOidcCredentials`
+     exists at the pinned ref (same check as Pattern D), but treat Pattern E as a structurally
+     different call needing its own review; a ref being safe for Pattern D's `curl`-style usage
+     doesn't by itself prove the registry-prefixing gotcha above has been handled correctly here.
+   - **~20-30 lines, not a 1-line deletion** — unlike Patterns A-C, where OIDC is already built into
+     `dj-shared`'s `terraform()` step and the fix is just removing a parameter, there is no shared
+     step that wraps "mint a token, log a registry in, and qualify the image name." Everything from
+     there (the `DOCKER_CONFIG` file, the qualified image name, the pull, the logout/cleanup) has to
+     be written out by hand, copying the same steps `terraform()` already does internally for its own
+     pulls.
+   - **Scope is still `ro`** for a read-only pull like this, same judgment call as Pattern D.
+   - **If you're fixing this live against a real build error rather than as part of a planned
+     migration pass, don't push/open a PR until you've actually re-run the pipeline and confirmed
+     both halves (the OIDC auth fix *and* the image-qualification fix above) together — not just the
+     first one.** This happened in practice exactly the way it reads here: the OIDC fix was pushed
+     and its PR merged quickly (the user merged it before the image-qualification gap was found), so
+     the follow-up fix for the second failure couldn't just be a second commit on the same branch —
+     that branch's PR was already closed. It had to be cherry-picked onto a *fresh* branch off the
+     now-updated base branch and opened as a second, separate PR. Validating both fixes together
+     first — e.g. in a dry run, or at least by inspecting the full pull/login/qualify sequence before
+     handing off — avoids needing a second PR for what's really one fix landed in two pieces.
 
 7. **Check `installer_config.installer.version` is pinned to the current major-version wildcard for
    whichever installer this project actually uses, not a stale one.** There are two unrelated
@@ -1467,6 +1602,8 @@ effect for this session.
 | A deploy component is ECS-type or build-only (no `installer_config`; uses `ecs_service`/`host_match_rule`/`aws_ecs_service`/`aws_ecs_task_definition`, or has no deploy-target Terraform at all) | Skip Steps 0-3, Step 4 items 1-5, 7 and 7a, Step 5, and Steps 7-11 entirely for that component. Only do Step 4, item 6 (Jenkinsfile credential cleanup), then Step 6 and Step 12 for the deploy repo alone — no IAM repo involvement at all (see "EC2 vs ECS/build-only") — **unless** the ECS component's image pull is still on the old static-secret pattern (next row) |
 | An ECS component's task definition still resolves its own image-pull credential via a dynamic `data "aws_secretsmanager_secret"` lookup (`credentials_param_arn`/`repositoryCredentials`), instead of Platform Engineering's managed pull secret | This is the one exception to the row above — do Step 4, item 8 (deploy repo: hardcode the managed secret ARN, move the image to `dj-docker-virtual`) *and* Step 8, item 5 (IAM repo: grant the ECS task execution role read access to that secret + its KMS key), in addition to Step 4 item 6. Nothing else in Steps 0-3/5/7/9-11 applies — see the "Exception" callout under "EC2 vs ECS/build-only" |
 | The shared ECS task execution role targeted by Step 8, item 5 already has other, not-yet-migrated services attached to its legacy Artifactory secrets-policy attachment | Leave that legacy attachment in place — only add the new managed-pull-secret policy/attachment alongside it. Don't remove the legacy one (Step 8, item 1) until every service sharing that role has migrated |
+| A Jenkinsfile has a `docker.withRegistry(...)`/`docker.image(...).inside(...)` call pulling an *application* image via a static credential (Pattern E), and it's still working | Leave it alone — this is still default-out-of-scope, not something Steps 0-11 ask you to migrate proactively |
+| Same Pattern E call, but it's actually failing with `Forbidden: credential '...' may not be used from this network ... Use OIDC instead` | Migrate it (Step 4, item 6, Pattern E) — the "out of scope" default only holds while it's still working; the underlying static credential can be revoked at the network level independently of everything else in this skill |
 
 ---
 
@@ -1515,3 +1652,5 @@ effect for this session.
 | Treating an ECS component's image-pull-secret migration (Step 4, item 8) as covered by the general "ECS is Jenkinsfile-only" rule | It's an exception to that rule — the task definition's own `credentials_param_arn` is a completely different mechanism (image pulls, not the Terraform backend/OIDC `sts:GetWebIdentityToken` pattern) and still needs both a deploy-repo Terraform edit and an IAM-repo grant |
 | Granting the ECS **task role** instead of the task **execution** role for the managed pull secret (Step 8, item 5) | The task role needs nothing for image pulls — only the execution role reads the secret, since the pull happens before the container (and its task role) exists |
 | Hardcoding the managed pull secret's ARN/KMS values into the skill from memory without checking the consumer guide first | The secret's ARN suffix changes if it's ever recreated — `iam-oidc-artifactory-token-consumer-guide.md`'s "ECS / Fargate image pulls" section is the source of truth; re-check it rather than trusting a stale copy here |
+| Treating a `docker.withRegistry(...)`/`docker.image(...).inside(...)` call for an application image as permanently out of scope, full stop | It's *default*-out-of-scope (leave it if it's working), not permanently so — the static credential backing it can be revoked at the network level independent of every other mechanism this skill covers; migrate it (Pattern E) if it's actually broken or the user asks |
+| Removing `docker.withRegistry(registry, credential, next)` (Pattern E) and replacing it with only the OIDC/`DOCKER_CONFIG` auth wrapper, leaving the image reference unqualified | `docker.withRegistry(...)` was implicitly prepending the registry host onto the pulled image name as a side effect of providing auth — dropping it without separately fully-qualifying the image reference (`"${registryHost}/${imagePath}"`) makes `docker.image(...)` resolve the bare name against Docker Hub instead of Artifactory. This surfaces as a *second*, differently-shaped failure (`pull access denied ... repository does not exist`) only after the OIDC auth fix is already in place and the next build runs — don't mistake it for the OIDC fix itself having failed |
