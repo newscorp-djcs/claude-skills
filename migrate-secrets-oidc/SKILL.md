@@ -50,9 +50,13 @@ and it exists in *both* the deploy repo and the IAM repo, independently:** if a 
 `backendConfig.token` (for a `type: "remote"` backend), or `docker.credential` (for pulling the
 Terraform docker image itself). Once the pinned `dj-shared` ref is OIDC-aware (see
 `Infrastructure/jenkins-pipeline-shared`'s `vars/terraform.groovy`), that step fetches its own
-Artifactory OIDC token automatically for all three and now actively **rejects** these parameters —
-each errors with "no longer supported" — so leaving the old `withCredentials`/`backendConfig`/`docker`
-wiring in place isn't just redundant, it breaks the build once the library ref moves. The IAM repo
+Artifactory OIDC token automatically for all three. Refs between 2026-10-27 and 2026-10-30 actively
+**rejected** these parameters ("no longer supported"); since `3bbbdb2` (2026-10-30) they are honored
+with a red deprecation warning instead — but the static credentials behind them are being blocked at
+Artifactory, so leaving the old `withCredentials`/`backendConfig`/`docker` wiring in place breaks the
+build once that credential is revoked. **Exception:** `backendConfig.username`/`password` for a
+backend that is *not* Artifactory (e.g. the Servo HTTP backend at `terraform.onservo.com`) is not an
+Artifactory credential and must stay — see Pattern A. The IAM repo
 almost always has its own `Jenkinsfile` driving its own `terraform apply`, completely separate from
 the deploy repo's — migrating the deploy repo's Jenkinsfile(s) and stopping there leaves the IAM
 repo's build silently exposed to the same future breakage. See Step 4, item 6 (deploy repo) and Step
@@ -465,10 +469,12 @@ In the Terraform directory found in Step 1 (e.g. `stack/<project>/`, `factset/`,
    ```bash
    gh api -H "Accept: application/vnd.github+json" \
      "https://github.dowjones.net/api/v3/repos/Infrastructure/jenkins-pipeline-shared/contents/vars/terraform.groovy?ref=<pinned-ref-or-default-branch>" \
-     --jq '.content' | base64 -d | grep -n "no longer supported"
+     --jq '.content' | base64 -d | grep -n -E 'no longer supported|warnDeprecatedStaticCredential\("'
    ```
    If this prints all three — `backendConfig.username`/`password`, `backendConfig.token`, and
-   `docker.credential` — the ref is OIDC-aware and it's safe to proceed with Patterns A-C below. If it
+   `docker.credential` — the ref is OIDC-aware and it's safe to proceed with Patterns A-C below
+   ("no longer supported" lines on 2026-10-27..30 refs, `warnDeprecatedStaticCredential("...")` lines
+   on later refs; either form counts). If it
    prints nothing (or only some), the pinned ref doesn't fully support OIDC yet — **do not touch the
    Jenkinsfile**; flag this to the user the same way Step 0 flags an unfixed `dj-terracycle` ref, and
    ask whether to bump the `@Library('dj-shared@...')` ref as a prerequisite or leave the Jenkinsfile
@@ -520,6 +526,19 @@ In the Terraform directory found in Step 1 (e.g. `stack/<project>/`, `factset/`,
      ...
    )
    ```
+
+   **Only apply Pattern A when the backend is Artifactory.** With no `username`/`password`,
+   `terraform()` mints an Artifactory OIDC token and sends it as the backend credentials — that only
+   works if the backend *is* Artifactory (`backend "artifactory"`/`subpath`, or `backend "http"` whose
+   `address` points at `artifactory*.dowjones.io`). If `backendConfig` has an `address`/`lock_address`
+   on any other host — most commonly the Servo HTTP backend `https://terraform.onservo.com/<bu>/...`
+   (credential IDs like `djcs_http_terraform_backend`, username = the BU name) — **leave the
+   `withCredentials` wrapper and the `username`/`password` keys in place.** That backend checks its
+   own per-BU password and rejects Artifactory tokens: `terraform init` then fails with `Error
+   refreshing state: HTTP remote state endpoint requires auth`. The red deprecation warning
+   `terraform()` prints for these keys is Artifactory-specific and can be ignored for such backends.
+   Other Artifactory credentials in the same Jenkinsfile (e.g. an npm token, Pattern D) still migrate
+   normally.
 
    **Pattern B — `backendConfig.token`, on a `type: "remote"` backend** (e.g.
    `MarketDataSDL.Deploy/stack/Jenkinsfile`):
@@ -1463,6 +1482,8 @@ effect for this session.
 | Assuming the deploying account shares the project's name (e.g. "dylan" account) | Many projects deploy into a shared-services account (e.g. `shdsvc`) used by multiple unrelated teams — don't guess from the project name |
 | Trusting the first account-ID-shaped locals map found in the IAM repo as "the deployment account mapping" (this has actually happened — see "Resolving the deploy account(s)" under Inputs) | Grep every place that map is *referenced*, not just where it's defined, before trusting it — it may build a cross-account ARN for an unrelated resource. The IAM repo's own Terraform frequently doesn't know its own deployment account at all (injected by CI); resolve the account from the deploy repo's backend/provider config or its shared module's landing-zone registry instead, and say the resolved account IDs back to the user before editing the third repo |
 | Stripping a Jenkinsfile's `backendConfig`/`docker` credential parameters before confirming the pinned `dj-shared` ref actually rejects all three (Step 4, item 6; Step 8, item 4) | Check first — older refs still require these parameters; removing them while pinned to one supplies no credentials where the old code path expected them and breaks the build, often on a *different* parameter than the one you were thinking of (e.g. `docker.credential` fails before `backendConfig.token` is ever reached, since that map is validated first) |
+| Applying Pattern A to a `backendConfig` whose `address` is not Artifactory (e.g. `terraform.onservo.com`) | Check the backend host first — the Servo HTTP backend only accepts its own per-BU password, so removing `username`/`password` makes `terraform()` send an Artifactory OIDC token instead and `terraform init` fails with `HTTP remote state endpoint requires auth`. Leave those credentials in place (Step 4, item 6, Pattern A) |
+| Treating the `terraform.groovy` "no longer supported" strings as the only proof a `dj-shared` ref is OIDC-aware | Since `3bbbdb2` (2026-10-30) the step honors static credentials with `warnDeprecatedStaticCredential(...)` instead, so current refs have no "no longer supported" string at all — the gating grep matches either form |
 | Applying Pattern D (`withArtifactoryOidcCredentials`) using the same gating check as Patterns A-C (`vars/terraform.groovy`'s "no longer supported" strings) | Pattern D is a different, independently-added step — check `vars/withArtifactoryOidcCredentials.groovy` exists at the pinned ref separately; a ref can be OIDC-aware for A-C and still predate Pattern D |
 | Assuming `withArtifactoryOidcCredentials` is a drop-in replacement for a single-value `string(...)` credential binding | It always produces a username+password pair, not a bare token var — for a script that uses the old binding as a single bearer value, point the body's existing variable name at the new step's `passwordVariable`; for `X-JFrog-Art-Api`-header usage there is no OIDC equivalent at all, so flag it rather than guessing a replacement |
 | Only looking for Pattern D near an existing `terraform()` call, or only in repos that already show Patterns A-C | Pattern D is independent of `terraform()` entirely and is often the *only* pattern present in a build-only Jenkinsfile — check every `stage` in every Jenkinsfile for an Artifactory-credentialed `withCredentials`, regardless of whether `terraform()` appears anywhere in the file |
