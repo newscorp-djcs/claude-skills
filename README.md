@@ -9,6 +9,7 @@ folder's own `README.md` documents what it does.
 | Plugin | What it does |
 |---|---|
 | [`migrate-secrets-oidc`](migrate-secrets-oidc/README.md) | Migrates a CommonInstaller-based deploy project off plaintext/Terraform-resolved secrets and static Artifactory credentials onto runtime Secrets Manager fetch + OIDC Artifactory auth, and cleans up Jenkinsfile credential usage more generally. |
+| [`jenkins-branch-build-troubleshooter`](jenkins-branch-build-troubleshooter/README.md) | Troubleshoots Jenkins Pipeline jobs that build the wrong branch, run an old Jenkinsfile, or fail only with multiple or wildcard branch filters. Since Claude can't reach Jenkins, it asks for specific log and config evidence and maps it to causes and tested fixes. |
 
 ## How to install the skills in Claude Code
 
