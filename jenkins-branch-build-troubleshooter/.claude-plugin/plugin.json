@@ -1,0 +1,7 @@
+{
+  "name": "jenkins-branch-build-troubleshooter",
+  "version": "1.0.0",
+  "description": "Troubleshoot Jenkins Pipeline jobs that build the wrong branch, run an old Jenkinsfile, or fail only with multiple or wildcard branch filters, by collecting log and config evidence from the user.",
+  "repository": "https://github.com/newscorp-djcs/claude-skills",
+  "keywords": ["jenkins", "pipeline", "git-plugin", "branch-filter", "jenkinsfile", "troubleshooting"]
+}

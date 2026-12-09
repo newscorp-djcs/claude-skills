@@ -10,6 +10,12 @@
       "source": "./migrate-secrets-oidc",
       "description": "Migrate a CommonInstaller-based deploy project off plaintext/Terraform-resolved secrets and static Artifactory credentials onto runtime Secrets Manager fetch + OIDC Artifactory auth.",
       "category": "infrastructure"
+    },
+    {
+      "name": "jenkins-branch-build-troubleshooter",
+      "source": "./jenkins-branch-build-troubleshooter",
+      "description": "Troubleshoot Jenkins Pipeline jobs that build the wrong branch, run an old Jenkinsfile, or fail only with multiple or wildcard branch filters, by collecting log and config evidence from the user.",
+      "category": "infrastructure"
     }
   ]
 }
